@@ -28,6 +28,9 @@ lock) and the 8 MIDI tracks, for external gear.
   velocities, and each bit may flip as it comes round: from a locked loop to a melody that slowly changes.
 - **GRIDS** (0.11): after Mutable Instruments **Grids**. The track plays one part (kick, snare or hat) of Grids'
   map of drum patterns, from a place you choose on the map, as busy as you like.
+- **SHADE** (0.13): an acid line generator, inspired by Spektro Audio's **ACDGEN**. A melody in your scale, with
+  slides, accents and octave jumps; turning FILL, SLIDE, ACCENT and OCTAVE adds or takes them away one by one. With
+  [GLIDE](https://github.com/ClaidArremer/digitakt-glide)'s LEG on, slides glide like a 303's.
 
 Every type works on its own track: nothing a track plays depends on another track.
 
@@ -66,14 +69,14 @@ of the note a step plays. 185's held stages need it. Mods built for seq-events 0
 
 ## Install
 
-In the elekloader app, add both files for your OS from `elemods/`: `digiseq-dt-0.12-os1.54.elemod` and
+In the elekloader app, add both files for your OS from `elemods/`: `digiseq-dt-0.13-os1.54.elemod` and
 `seq-events-dt-0.2-os1.54.elemod` (or the two `-os1.53` files). Untick DIGISNAKE and any older seq-events, keep
 the app's core ticked, build, and send the firmware to the Digitakt. From the command line:
 
 ```
 python -m elekloader.patch --stock Digitakt_OS1.54.syx \
   --mod core-4.1-os1.54.elemod --mod elemods/seq-events-dt-0.2-os1.54.elemod \
-  --mod elemods/digiseq-dt-0.12-os1.54.elemod --out Digitakt_digiseq.syx
+  --mod elemods/digiseq-dt-0.13-os1.54.elemod --out Digitakt_digiseq.syx
 ```
 
 It links with PUMP for Digitakt 1.3, DH-101 0.25, Digi Mono 0.24, machine-pages 1.3, digihealth 1.0.1, the
@@ -85,7 +88,7 @@ Press **TRIG** twice: the first press shows the Digitakt's TRIG page, the second
 is held). TRIG again goes back to the TRIG page; another page key goes to its page, and a menu opening over the
 pages (GLOBAL, the pattern menu ...) closes it. **FUNC + TRIG** is the stock's, as ever: the QUANTIZE menu.
 
-The last page's knob A is **TYPE**: **OFF**, **SNAKE**, **185**, **ARP**, **EUCLID**, **TURING** or **GRIDS**. Hold **TRIG + UP / DOWN** to step through
+The last page's knob A is **TYPE**: **OFF**, **SNAKE**, **185**, **ARP**, **EUCLID**, **TURING**, **GRIDS** or **SHADE**. Hold **TRIG + UP / DOWN** to step through
 the types from any page. With a type on, the track plays it in place of its own trigs; lock trigs still play,
 and trig conditions or probabilities on the track's own trigs do not stop a step the type plays. With TYPE OFF
 the page shows TYPE alone, on knob A (0.12); every type keeps its settings while it is off.
@@ -302,6 +305,53 @@ playing underlined. Its knobs, in boxes under the steps:
 
 On the GRIDS page **trig keys 1–3** pick the part (BD, SD, HH) and **UP / DOWN** change FILL.
 
+## SHADE
+
+An acid line, inspired by Spektro Audio's ACDGEN (an original take: none of its code). SHADE writes a melody in
+SCALE, from the track's NOTE: a short motif (4 steps, or 8 for 13 STEPS or more) in STYLE's shape, repeated to
+STEPS with **VARY** changing a few of its notes each time round. Downbeats are likelier to play than offbeats.
+
+Every step keeps its own random values, and FILL, SLIDE, ACCENT and OCTAVE are thresholds on them: turning FILL up
+adds notes one by one (down takes them away again), SLIDE adds slides, and so on, so you can look for the sweet
+spot without losing the line. A **new line** (PAGE + YES or FUNC + YES on the SHADE page) draws new random values;
+the knobs stay as they are.
+
+**Slides**: a slide holds its note on into the next one, as a 303 does. With
+[GLIDE](https://github.com/ClaidArremer/digitakt-glide) in the build, set the track's **LEG** on and some **PORT** on
+the TRIG page: the notes that slide glide into the next, and the others play as ever. Without GLIDE, a slide is a
+longer note.
+
+Two pages: **SHADE** and **SETUP**. SHADE shows 16 steps over the trig keys (with more than 16 STEPS, the half
+that is playing): a note is a bar at its pitch (higher up for a higher note), an accent a thicker bar, a slide
+reaching on into the next step, a rest a dot, the step playing underlined. Its knobs:
+
+| Knob | | |
+|---|---|---|
+| A | **STEPS** | 1–32 |
+| B | **FILL** | How many steps play, 0–100% |
+| C | **SLIDE** | How many notes slide into the next, 0–100% |
+| D | **ACCENT** | How many notes are accented (A.VEL), 0–100% |
+| E | **OCTAVE** | How many notes jump an octave up (a few of them two), 0–100% |
+| F | **NOTE** | ± semitones from the track's NOTE: the line's root |
+| G | **VEL** | The velocity |
+| H | **A.VEL** | The accented notes' velocity |
+
+**SETUP**, laid out as SNAKE's:
+
+| Knob | | |
+|---|---|---|
+| A | **TYPE** | |
+| B | **LEN** | The notes that don't slide: TRK (the track's LEN), or 1/32 to 1/4 |
+| C | **STYLE** | The melody's shape: **FLOOR** (mostly the root), **FIFTH** (root and fifth), **UP** and **DOWN** (runs), **ARP** (the chord's notes), **LEAD** (a walk, mostly in steps, coming home to the root) |
+| D | **VARY** | How much each repeat of the motif changes, 0–100% |
+| E | **CLOCK** | 1/8, 1/4, 1/2, 1X or 2X |
+| F | **SCALE** | CHR, MAJ, MIN and the rest, rooted on NOTE |
+| G | **RANGE** | How many scale notes the line spans, 2–15 (before octave jumps) |
+| H | **SHIFT** | The step the line starts on |
+
+On the SHADE page a **trig key** sets STEPS (1–16; **FUNC + trig key** 17–32) and **UP / DOWN** move NOTE a
+semitone (FUNC: an octave). PRINT and live recording keep the slides as long notes.
+
 ## SNAKE
 
 As DIGISNAKE for Digitakt: NOTES, GATES (trig keys 1–8 toggle a cell), VELOCITY and SETUP (TYPE, SHAPE, DIR,
@@ -314,15 +364,15 @@ PAGE is the TRIG key, held.
 | Keys | What happens |
 |---|---|
 | PAGE + UP / DOWN | The next / previous TYPE |
-| PAGE + YES | Randomise the page shown (SNAKE's SETUP: all but TYPE and SCALE; 185's SETUP: DIR, STAGES, RANGE and SHIFT; ARP: MODE, CLOCK, RANGE and REPEAT; EUCLID: STEPS, HITS, ROTATE and the accents; TURING: a new register; GRIDS: a new place on the map; their SETUP: CLOCK, and EUCLID's A.NOTE) |
+| PAGE + YES | Randomise the page shown (SNAKE's SETUP: all but TYPE and SCALE; 185's SETUP: DIR, STAGES, RANGE and SHIFT; ARP: MODE, CLOCK, RANGE and REPEAT; EUCLID: STEPS, HITS, ROTATE and the accents; TURING: a new register; GRIDS: a new place on the map; SHADE: a new line (its SETUP: a new STYLE); their SETUP: CLOCK, and EUCLID's A.NOTE) |
 | PAGE + NO | Back to how the track was when PAGE went down, a print included |
 | PAGE + PLAY | Clear the page shown |
 | PAGE + REC | Copy the page shown |
 | PAGE + STOP | Paste it onto this track (only onto a track of the same type) |
 | PAGE + FUNC + REC | **Print** (not on an ARP track): write what the track plays into its own trigs, note locks and velocities over the track's length (185: held and LEN-set notes as LEN locks), then set TYPE to OFF |
-| FUNC + YES | Randomise the note pages together (SNAKE: NOTES, GATES, VELOCITY; 185: NOTES, VELOCITY, PULSES, MODE; ARP: as PAGE + YES; EUCLID, TURING and GRIDS: as PAGE + YES on their first page) |
+| FUNC + YES | Randomise the note pages together (SNAKE: NOTES, GATES, VELOCITY; 185: NOTES, VELOCITY, PULSES, MODE; ARP: as PAGE + YES; EUCLID, TURING, GRIDS and SHADE: as PAGE + YES on their first page) |
 | FUNC + NO | Back to before the last run of FUNC + YES |
-| FUNC + knob | Jump to preset values (pitches, velocities, RANGE), or in bigger steps (TURING's CHANGE and FILL by 10, GRIDS' MAP X, MAP Y, FILL and CHAOS by 8) |
+| FUNC + knob | Jump to preset values (pitches, velocities, RANGE), or in bigger steps (TURING's CHANGE and FILL by 10, GRIDS' MAP X, MAP Y, FILL and CHAOS by 8, SHADE's FILL, SLIDE, ACCENT, OCTAVE and VARY by 10) |
 
 ## With DIRECT JUMP
 
@@ -379,6 +429,9 @@ Marsaglia's xorshift, a public algorithm.
 Gillet, under the **GNU General Public License, version 3 or later**. The data is unchanged; only its layout as one
 C array is new. How a step's level is read from the map (the blend between its patterns, FILL's threshold, the
 accent and CHAOS) follows Grids' `pattern_generator.cc`, rewritten.
+
+**SHADE** takes its idea from Spektro Audio's **ACDGEN** (a Max for Live acid sequence generator): its melody
+generator is DIGISEQ's own, with no code from ACDGEN.
 
 It builds against irpina's [elekloader](https://github.com/irpina/elekloader) SDK headers and runs on its
 Digitakt core and seq-events (GPL-2.0-or-later). The core is not included here. seq-events is: the two

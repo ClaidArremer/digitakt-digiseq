@@ -117,9 +117,9 @@ static void sayf(const char *fmt, ...)
 }
 #define POPUP(...) sayf(__VA_ARGS__)
 
-enum { E_SNAKE = 1, E_185 = 2, E_ARP = 3, E_EUC = 4, E_TUR = 5, E_GRD = 6 };
-#define NTYPES 7
-static const char *const type_names[NTYPES] = { "OFF", "SNAKE", "185", "ARP", "EUCLID", "TURING", "GRIDS" };
+enum { E_SNAKE = 1, E_185 = 2, E_ARP = 3, E_EUC = 4, E_TUR = 5, E_GRD = 6, E_GHO = 7 };
+#define NTYPES 8
+static const char *const type_names[NTYPES] = { "OFF", "SNAKE", "185", "ARP", "EUCLID", "TURING", "GRIDS", "SHADE" };
 
 /* ==== the project's data ================================================ */
 
@@ -210,6 +210,29 @@ struct grids digiseq_grd[TRACKS];
 static const char *const part_names[GRD_PARTS] = { "BD", "SD", "HH" };
 static const char *const part_long[GRD_PARTS] = { "Kick", "Snare", "Hat" };
 
+/* SHADE (0.13): an acid line, inspired by ACDGEN (an original take). Each of its 32 steps keeps its own
+ * random values (seeds): the note's, and FILL's, SLIDE's, ACCENT's and OCTAVE's. Those knobs are thresholds
+ * on them, so turning one adds or takes away notes, slides, accents and octaves one by one, as GRIDS' FILL
+ * does; only a new SHADE (randomise) draws new seeds. The melody: a short motif (4 or 8 steps) in STYLE's
+ * shape, in SCALE from the track's NOTE over RANGE scale steps, repeated to STEPS with VARY changing a few
+ * notes each time round; downbeats are likelier to play. A slide holds its note into the next one: with
+ * GLIDE's LEG on and some PORT, it glides, like a 303. */
+#define GHO_STEPS 32
+enum { H_STEPS, H_FILL, H_SLIDE, H_ACC, H_OCT, H_NOTE, H_VEL, H_AVL, NHSETS };   /* the SHADE page */
+enum { W_STYLE = 2, W_VARY = 3, W_SCALE = 5, W_RANGE = 6, W_SHIFT = 7 };          /* SETUP (and V_TYPE, V_LEN, V_CLOCK) */
+enum { HS_NOTE, HS_FILL, HS_SLIDE, HS_ACC, HS_OCT, NHSEEDS };
+#define GSTYLES 6
+enum { GS_FLOOR, GS_FIFTH, GS_UP, GS_DOWN, GS_ARP, GS_LEAD };
+struct ghost {
+    unsigned char set[NHSETS];  /* H_NOTE: NOTE_MAX + semitones */
+    unsigned char setup[NVSETS];/* setup[V_TYPE] unused; V_LEN, V_CLOCK as EUCLID's; W_* */
+    unsigned char spd;          /* 2X: the speed to put back + 1 */
+    unsigned char seed[GHO_STEPS][NHSEEDS];
+};                              /* 177 bytes */
+struct ghost digiseq_gho[TRACKS];
+static const char *const gstyle_names[GSTYLES] = { "FLOOR", "FIFTH", "UP", "DOWN", "ARP", "LEAD" };
+static const char *const gstyle_long[GSTYLES] = { "Floor", "Fifth", "Up", "Down", "Arp", "Lead" };
+
 /* ==== shared tables ===================================================== */
 
 #define SHAPES 7
@@ -248,6 +271,7 @@ static const unsigned char sset_min[NSETS] = { 0, 0, 0, 1, 0, 0, 1, 0 };
 static const unsigned char sset_max[NSETS] = { 0, NLENS - 1, DIRS - 1, CELLS, 8, SCALES - 1, NOTE_MAX, CELLS - 1 };
 static const char *const sset_labels[NSETS] = { "TYPE", "LEN", "DIR", "STAGES", "CLOCK", "SCALE", "RANGE", "SHIFT" };
 static const char *const nlen_names[NLENS] = { "TRK", "1/32", "1/16", "1/8", "1/4" };
+static const unsigned char nlen_halves[NLENS] = { 0, 1, 2, 4, 8 };   /* LEN in half steps (0: the track's) */
 
 /* ARP's page. MODE: UP, DOWN, UP-DN (the ends once), UP+DN (the ends twice),
  * CONV (outside in), DIV (inside out), PINKY (each note, then the top),
@@ -290,6 +314,15 @@ static const unsigned char rset_max[NRSETS] = { 16, 100, TUR_RANGE_MAX, 0 /* SCA
 static const char *const rset_labels[NRSETS] = { "STEPS", "CHANGE", "RANGE", "SCALE", "FILL", "NOTE", "VEL", "SPREAD" };
 static const char *const rset_long[NRSETS] = { "Steps", "Change", "Range", "Scale", "Fill", "Note",
                                                "Velocity", "Velocity Spread" };
+/* SHADE's */
+static const unsigned char hset_min[NHSETS] = { 1, 0, 0, 0, 0, 0, 1, 1 };
+static const unsigned char hset_max[NHSETS] = { GHO_STEPS, 100, 100, 100, 100, 2 * NOTE_MAX, 127, 127 };
+static const char *const hset_labels[NHSETS] = { "STEPS", "FILL", "SLIDE", "ACCENT", "OCTAVE", "NOTE", "VEL", "A.VEL" };
+static const char *const hset_long[NHSETS] = { "Steps", "Fill", "Slide", "Accent", "Octave", "Note", "Velocity",
+                                               "Accent Velocity" };
+static const char *const wset_labels[NVSETS] = { "TYPE", "LEN", "STYLE", "VARY", "CLOCK", "SCALE", "RANGE", "SHIFT" };
+static const unsigned char wset_min[NVSETS] = { 0, 0, 0, 0, 0, 0, 2, 0 };
+static const unsigned char wset_max[NVSETS] = { 0, NLENS - 1, GSTYLES - 1, 100, 8, SCALES - 1, 15, GHO_STEPS - 1 };
 
 /* DIV (SNAKE) and CLOCK (185): sequencer steps a move (1 = 1X, 2 = 1/2, 4 =
  * 1/4, 8 = 1/8), or 0: 2X, the track itself at twice its speed (per-track
@@ -551,6 +584,57 @@ static void grd_check(struct grids *g)
         g->setup[V_LEN] = 0;
 }
 
+static void gho_seed(struct ghost *h, unsigned long seed)     /* new random values for every step */
+{
+    int i, j;
+    for (i = 0; i < GHO_STEPS; i++)
+        for (j = 0; j < NHSEEDS; j++) {
+            seed = seed * 1103515245UL + 12345UL;
+            h->seed[i][j] = (unsigned char)(seed >> 16);
+        }
+}
+
+static void gho_defaults(struct ghost *h, int t)
+{
+    int c;
+    h->set[H_STEPS] = 16;
+    h->set[H_FILL] = 70;
+    h->set[H_SLIDE] = 25;
+    h->set[H_ACC] = 30;
+    h->set[H_OCT] = 20;
+    h->set[H_NOTE] = NOTE_MAX;              /* +0 */
+    h->set[H_VEL] = 90;
+    h->set[H_AVL] = 127;
+    for (c = 0; c < NVSETS; c++)
+        h->setup[c] = 0;
+    h->setup[V_CLOCK] = 1;
+    h->setup[W_STYLE] = GS_LEAD;
+    h->setup[W_VARY] = 25;
+    h->setup[W_SCALE] = 2;                  /* MIN */
+    h->setup[W_RANGE] = 7;
+    h->spd = 0;
+    gho_seed(h, 0x5eed0000UL + 7919UL * (unsigned long)t);
+}
+
+static void gho_check(struct ghost *h)
+{
+    int c;
+    for (c = 0; c < NHSETS; c++) {
+        if (h->set[c] < hset_min[c])
+            h->set[c] = hset_min[c];
+        if (h->set[c] > hset_max[c])
+            h->set[c] = hset_max[c];
+    }
+    for (c = 1; c < NVSETS; c++) {
+        if (c == V_CLOCK)
+            continue;
+        if (h->setup[c] < wset_min[c])
+            h->setup[c] = wset_min[c];
+        if (h->setup[c] > wset_max[c])
+            h->setup[c] = wset_max[c];
+    }
+}
+
 static void track_defaults(struct track *k)
 {
     int c;
@@ -591,6 +675,7 @@ struct whole {
     struct euclid u;
     struct turing r;
     struct grids g;
+    struct ghost h;
 };
 /* One of each (0.11): the page edits one track at a time, so TRIG + NO's copy
  * and FUNC + NO's are the last track's that took one (hold_t, run_t; -1 none) */
@@ -615,6 +700,7 @@ static void get_whole(int t, struct whole *w)
     copy(&w->u, &digiseq_euc[t], sizeof w->u);
     copy(&w->r, &digiseq_tur[t], sizeof w->r);
     copy(&w->g, &digiseq_grd[t], sizeof w->g);
+    copy(&w->h, &digiseq_gho[t], sizeof w->h);
 }
 static void put_whole(int t, const struct whole *w)
 {
@@ -624,6 +710,7 @@ static void put_whole(int t, const struct whole *w)
     copy(&digiseq_euc[t], &w->u, sizeof w->u);
     copy(&digiseq_tur[t], &w->r, sizeof w->r);
     copy(&digiseq_grd[t], &w->g, sizeof w->g);
+    copy(&digiseq_gho[t], &w->h, sizeof w->h);
     digiseq_snake[t].set[P_ON] = (unsigned char)(w->k.on && w->k.eng == E_SNAKE);
 }
 
@@ -637,6 +724,7 @@ static void put_together(void)              /* the first UI frame: every track's
         euc_defaults(&digiseq_euc[t]);
         tur_defaults(&digiseq_tur[t]);
         grd_defaults(&digiseq_grd[t]);
+        gho_defaults(&digiseq_gho[t], t);
         reset_req[t] = 1;
     }
     data_ready = 1;
@@ -1061,10 +1149,192 @@ static void grd_advance(struct playgrd *p, const struct grids *g, unsigned long 
     grd_decide(p, g, rnd);
 }
 
+/* ---- SHADE ---- */
+struct gline {                              /* the line, a step at a time */
+    signed char semi[GHO_STEPS];            /* semitones above NOTE (octaves in) */
+    unsigned char flag[GHO_STEPS];          /* 1 it plays, 2 it slides into the next, 4 accented */
+};
+struct playgho {
+    unsigned char pos;          /* the step, 0..STEPS-1 */
+    unsigned char count;        /* sequencer steps since the last pulse */
+    unsigned char moved;        /* this step is a clock pulse */
+    unsigned char fire;         /* the step fires */
+    unsigned char acc;          /* ... accented */
+    unsigned char slide;        /* ... held into the next */
+    signed char semi;           /* ... its note, semitones above NOTE */
+};
+static struct playgho pgho[TRACKS];
+volatile unsigned char digiseq_hpos[TRACKS];        /* for the screen */
+
+static int gho_steps(const struct ghost *h)
+{
+    int n = h->set[H_STEPS];
+    return n < 1 || n > GHO_STEPS ? 16 : n;
+}
+
+static int pct(int r)                       /* a seed (0-255) as 0-99 */
+{
+    return (r * 100) >> 8;
+}
+
+static void gho_line(const struct ghost *h, struct gline *L)
+{
+    int n = gho_steps(h), rng = h->setup[W_RANGE], tones[12], nt = 0, i, j, m;
+    int fifth = 0, third = 0, sev = 0, bf = 99, bt = 99, bs = 99, motif, q, d;
+    unsigned mask = scale_mask[h->setup[W_SCALE] < SCALES ? h->setup[W_SCALE] : 0];
+    signed char deg[GHO_STEPS];
+    if (rng < 2 || rng > 15)
+        rng = 7;
+    for (i = 0; i < 12; i++)                /* the scale's notes, from the root up */
+        if ((mask >> i) & 1)
+            tones[nt++] = i;
+    for (i = 0; i < nt; i++) {              /* its nearest to a fifth, a third and a seventh */
+        int df = tones[i] > 7 ? tones[i] - 7 : 7 - tones[i];
+        int dt = tones[i] == 3 || tones[i] == 4 ? 0 : tones[i] > 3 ? tones[i] - 3 : 3 - tones[i];
+        int ds = tones[i] == 10 || tones[i] == 11 ? 0 : tones[i] > 10 ? 1 : 10 - tones[i];
+        if (df < bf) { bf = df; fifth = i; }
+        if (dt < bt && i > 0) { bt = dt; third = i; }
+        if (ds < bs && i > 0) { bs = ds; sev = i; }
+    }
+    motif = n <= 6 ? n : n <= 12 ? 4 : 8;
+    q = h->seed[0][HS_SLIDE] ^ h->seed[1][HS_ACC];         /* the motif's own choices */
+    d = 0;
+    for (j = 0; j < motif; j++) {           /* the motif, in STYLE's shape */
+        int r = h->seed[j][HS_NOTE];
+        switch (h->setup[W_STYLE]) {
+        case GS_FLOOR: {                    /* mostly the root, now and then its neighbours */
+            static const signed char pick[8] = { 0, 0, 0, 0, 1, 2, 3, 4 };
+            int c = pick[r >> 5];
+            d = j == 0 ? 0 : c == 1 ? fifth : c == 2 ? third : c == 3 ? 1 : c == 4 ? nt : 0;
+            break;
+        }
+        case GS_FIFTH:                      /* root and fifth, an octave now and then */
+            d = (j & 1) == 0 ? (r > 210 ? nt : 0) : (r < 170 ? fifth : r < 220 ? nt : third);
+            break;
+        case GS_UP:                         /* climbing runs */
+            d = (j * (1 + (q & 1))) % rng;
+            break;
+        case GS_DOWN:                       /* falling runs */
+            d = rng - 1 - (j * (1 + (q & 1))) % rng;
+            break;
+        case GS_ARP: {                      /* the chord: root, third, fifth, seventh */
+            static const unsigned char updn[6] = { 0, 1, 2, 3, 2, 1 };
+            int ct[4], k = q % 3;
+            ct[0] = 0; ct[1] = third; ct[2] = fifth; ct[3] = sev;
+            d = ct[k == 0 ? j & 3 : k == 1 ? 3 - (j & 3) : updn[j % 6]];
+            if (r > 225)
+                d += nt;
+            break;
+        }
+        default:                            /* LEAD: a walk, mostly in steps, home at the end */
+            if (j == 0)
+                d = 0;
+            else if (j == motif - 1 && r < 128)
+                d = r < 80 ? 0 : fifth;
+            else if (r < 64)
+                ;
+            else if (r < 128)
+                d += 1;
+            else if (r < 176)
+                d -= 1;
+            else if (r < 204)
+                d += 2;
+            else if (r < 228)
+                d -= 2;
+            else
+                d = r & 1 ? fifth : 0;
+            break;
+        }
+        if (d < 0)
+            d = -d;                         /* a walk below the root turns back up */
+        if (d > rng - 1)
+            d = rng - 1;
+        deg[j] = (signed char)d;
+    }
+    for (i = motif; i < n; i++) {           /* the motif again, VARY changing a few notes */
+        int r = h->seed[i][HS_NOTE];
+        d = deg[i % motif];
+        if (pct(r) < h->setup[W_VARY])
+            d += r & 1 ? 1 : -1;
+        if (d < 0)
+            d = 1;
+        if (d > rng - 1)
+            d = rng - 2 < 0 ? 0 : rng - 2;
+        deg[i] = (signed char)d;
+    }
+    for (i = 0; i < n; i++) {               /* notes, and which play, accented, an octave up */
+        int f = h->seed[i][HS_FILL], o = pct(h->seed[i][HS_OCT]);
+        if (i == 0)
+            f = 0;                          /* the first step plays (FILL above 0) */
+        else if ((i & 3) == 0)
+            f = f > 96 ? f - 96 : 0;        /* downbeats likelier */
+        else if ((i & 1) == 0)
+            f = f > 32 ? f - 32 : 0;
+        m = tones[deg[i] % nt] + 12 * (deg[i] / nt);
+        if (o < h->set[H_OCT])
+            m += o * 5 < h->set[H_OCT] ? 24 : 12;
+        L->semi[i] = (signed char)m;
+        L->flag[i] = (unsigned char)((pct(f) < h->set[H_FILL] ? 1 : 0) |
+                                     (pct(h->seed[i][HS_ACC]) < h->set[H_ACC] ? 4 : 0));
+    }
+    for (i = 0; i < n; i++)                 /* a slide: into a next step that plays */
+        if (n > 1 && (L->flag[i] & 1) && (L->flag[(i + 1) % n] & 1) &&
+            pct(h->seed[i][HS_SLIDE]) < h->set[H_SLIDE])
+            L->flag[i] |= 2;
+}
+
+static void gho_decide(struct playgho *p, const struct ghost *h)
+{
+    struct gline L;
+    int i, n = gho_steps(h);
+    p->fire = p->acc = p->slide = 0;
+    if (!p->moved)
+        return;
+    gho_line(h, &L);
+    i = (p->pos + h->setup[W_SHIFT]) % n;   /* SHIFT: the step it starts on */
+    p->fire = (unsigned char)(L.flag[i] & 1);
+    p->slide = (unsigned char)((L.flag[i] >> 1) & 1);
+    p->acc = (unsigned char)((L.flag[i] >> 2) & 1);
+    p->semi = L.semi[i];
+}
+
+static void gho_start(struct playgho *p, const struct ghost *h)
+{
+    p->pos = 0;
+    p->count = 0;
+    p->moved = 1;
+    gho_decide(p, h);
+}
+
+static void gho_advance(struct playgho *p, const struct ghost *h)
+{
+    int n = gho_steps(h);
+    if (++p->count >= steps_of(h->setup[V_CLOCK])) {
+        p->count = 0;
+        p->moved = 1;
+        p->pos = (unsigned char)(p->pos + 1 < n ? p->pos + 1 : 0);
+    } else {
+        p->moved = 0;
+    }
+    if (p->pos >= n)
+        p->pos = 0;
+    gho_decide(p, h);
+}
+
+/* a note's LEN index: a slide holds on half a step into the next note, so GLIDE's LEG glides it */
+static int gho_len_of(const struct ghost *h, const struct playgho *p)
+{
+    if (p->slide)
+        return len_for_halves(2 * steps_of(h->setup[V_CLOCK]) + 1);
+    return h->setup[V_LEN] > 0 && h->setup[V_LEN] < NLENS ? len_for_halves(nlen_halves[h->setup[V_LEN]]) : 255;
+}
+
 /* ---- the step clock: start, catch up, advance (every type but ARP) ---- */
 static void eng_start(int t)
 {
-    if (digiseq_trk[t].eng == E_GRD)
+    if (digiseq_trk[t].eng == E_GHO)
+        gho_start(&pgho[t], &digiseq_gho[t]);
+    else if (digiseq_trk[t].eng == E_GRD)
         grd_start(&pgrd[t], &digiseq_grd[t], &irq_rand);
     else if (digiseq_trk[t].eng == E_TUR)
         tur_start(&ptur[t], &digiseq_tur[t]);
@@ -1078,7 +1348,9 @@ static void eng_start(int t)
 
 static void eng_advance(int t, unsigned long *rnd)
 {
-    if (digiseq_trk[t].eng == E_GRD)
+    if (digiseq_trk[t].eng == E_GHO)
+        gho_advance(&pgho[t], &digiseq_gho[t]);
+    else if (digiseq_trk[t].eng == E_GRD)
         grd_advance(&pgrd[t], &digiseq_grd[t], rnd);
     else if (digiseq_trk[t].eng == E_TUR)
         tur_advance(&ptur[t], &digiseq_tur[t], rnd, 1);
@@ -1446,7 +1718,9 @@ void digiseq_trig(int32_t track, int32_t step, int32_t first, uint32_t *trig)
         } else {
             eng_advance(track, &irq_rand);
         }
-        if (digiseq_trk[track].eng == E_GRD) {
+        if (digiseq_trk[track].eng == E_GHO) {
+            digiseq_hpos[track] = pgho[track].pos;
+        } else if (digiseq_trk[track].eng == E_GRD) {
             digiseq_gpos[track] = pgrd[track].pos;
             digiseq_gpert[track] = pgrd[track].pert;
         } else if (digiseq_trk[track].eng == E_EUC) {
@@ -1465,7 +1739,9 @@ void digiseq_trig(int32_t track, int32_t step, int32_t first, uint32_t *trig)
             digiseq_cell[track] = p->cell;
         }
     }
-    if (digiseq_trk[track].eng == E_GRD) {
+    if (digiseq_trk[track].eng == E_GHO) {
+        fire = pgho[track].fire;
+    } else if (digiseq_trk[track].eng == E_GRD) {
         fire = pgrd[track].fire;
     } else if (digiseq_trk[track].eng == E_TUR) {
         fire = ptur[track].fire;
@@ -1509,6 +1785,11 @@ static int len185(int track);
 static int lenEuc(int track);
 static int lenTur(int track);
 static int lenGrd(int track);
+static int gho_vel(int track)
+{
+    const struct ghost *h = &digiseq_gho[track];
+    return pgho[track].acc ? h->set[H_AVL] : h->set[H_VEL];
+}
 static int grd_vel(int track)
 {
     const struct grids *g = &digiseq_grd[track];
@@ -1571,7 +1852,9 @@ void digiseq_notes(int32_t track, int32_t step, int32_t generated, int8_t notes[
     else
         base = notes[0] >= 0 ? notes[0] : 60;
     root = base % 12;                       /* the Digitakt keeps no key: the scale's root is NOTE */
-    if (digiseq_trk[track].eng == E_GRD) {
+    if (digiseq_trk[track].eng == E_GHO) {
+        n = base + digiseq_gho[track].set[H_NOTE] - NOTE_MAX + pgho[track].semi;
+    } else if (digiseq_trk[track].eng == E_GRD) {
         n = base + digiseq_grd[track].set[G_NOTE] - NOTE_MAX;
     } else if (digiseq_trk[track].eng == E_TUR) {
         n = tur_note(&digiseq_tur[track], ptur[track].reg, base, root);
@@ -1588,7 +1871,9 @@ void digiseq_notes(int32_t track, int32_t step, int32_t generated, int8_t notes[
     for (i = 1; i < SQ_NOTES; i++)          /* one note, not the step's chord */
         notes[i] = 0;
     if (rec_live()) {                       /* 0.8: recording live, onto its step */
-        if (digiseq_trk[track].eng == E_GRD)
+        if (digiseq_trk[track].eng == E_GHO)
+            arp_record(track, step, notes[0], gho_vel(track), gho_len_of(&digiseq_gho[track], &pgho[track]));
+        else if (digiseq_trk[track].eng == E_GRD)
             arp_record(track, step, notes[0], grd_vel(track), lenGrd(track));
         else if (digiseq_trk[track].eng == E_TUR)
             arp_record(track, step, notes[0], tur_velocity(&digiseq_tur[track], ptur[track].reg), lenTur(track));
@@ -1617,7 +1902,9 @@ void digiseq_vel(int32_t track, int32_t step, int32_t *vel)
         } else if (a->active) {
             *vel = a->vel;
         }
-    } else if (eng_on(track, E_GRD))
+    } else if (eng_on(track, E_GHO))
+        *vel = gho_vel(track);
+    else if (eng_on(track, E_GRD))
         *vel = grd_vel(track);
     else if (eng_on(track, E_TUR))
         *vel = tur_velocity(&digiseq_tur[track], ptur[track].reg);
@@ -1644,7 +1931,6 @@ void digiseq_cond(int32_t track, int32_t step, int32_t *pass)
 /* 185: a HOLD's note lasts its stage; LEN (SETUP) sets the others' (TRK:
  * the track's LEN, so the steps' own LEN locks from before do not show) */
 #define TR_LEN_OFF_TRACK 0x381
-static const unsigned char nlen_halves[NLENS] = { 0, 1, 2, 4, 8 };
 /* 185's note length as LEN's index (255: the track's), as digiseq_len sets it */
 static int len185(int track)
 {
@@ -1681,6 +1967,14 @@ void digiseq_len(int32_t track, int32_t step, int32_t *len)
     const struct play185 *p;
     const struct stages *g;
     (void)step;
+    if (eng_on(track, E_GHO)) {             /* a slide's, LEN (SETUP)'s, else the track's */
+        int l = gho_len_of(&digiseq_gho[track], &pgho[track]);
+        if (l != 255)
+            *len = l;
+        else if (PATTERN)
+            *len = (signed char)TRACK_OF(PATTERN, track)[TR_LEN_OFF_TRACK];
+        return;
+    }
     if (eng_on(track, E_EUC) || eng_on(track, E_TUR) || eng_on(track, E_GRD)) {   /* LEN (SETUP), else the track's */
         int l = eng_on(track, E_GRD) ? lenGrd(track) : eng_on(track, E_TUR) ? lenTur(track) : lenEuc(track);
         if (l != 255)
@@ -1824,7 +2118,8 @@ static int speed_half(int i)
 static unsigned char *spd_keep(int t, int eng)
 {
     return eng == E_185 ? &digiseq_trk[t].spd : eng == E_EUC ? &digiseq_euc[t].spd :
-           eng == E_TUR ? &digiseq_tur[t].spd : eng == E_GRD ? &digiseq_grd[t].spd : &digiseq_snake[t].pad[0];
+           eng == E_TUR ? &digiseq_tur[t].spd : eng == E_GRD ? &digiseq_grd[t].spd :
+           eng == E_GHO ? &digiseq_gho[t].spd : &digiseq_snake[t].pad[0];
 }
 
 static void speed_sync(void)
@@ -1839,6 +2134,7 @@ static void speed_sync(void)
                     eng == E_EUC ? digiseq_euc[t].setup[V_CLOCK] == 0 :
                     eng == E_TUR ? digiseq_tur[t].setup[V_CLOCK] == 0 :
                     eng == E_GRD ? digiseq_grd[t].setup[V_CLOCK] == 0 :
+                    eng == E_GHO ? digiseq_gho[t].setup[V_CLOCK] == 0 :
                     eng == E_SNAKE ? digiseq_snake[t].set[P_DIV] == 0 : 0);
         if (mod_pat[t] && (mod_pat[t] != pat || !want || mod_eng[t] != eng)) {     /* put it back */
             uint8_t *tr = TRACK_OF(mod_pat[t], t);
@@ -1911,6 +2207,8 @@ static int print_track(int t)
     struct playeuc qe;
     struct playtur qt;
     struct playgrd qg;
+    struct playgho qh;
+    const struct ghost *gh = &digiseq_gho[t];
     const struct grids *gr = &digiseq_grd[t];
     struct turing *tr = &digiseq_tur[t];
     const struct euclid *u = &digiseq_euc[t];
@@ -1931,6 +2229,7 @@ static int print_track(int t)
     copy(&qe, &peuc[t], sizeof qe);
     copy(&qt, &ptur[t], sizeof qt);
     copy(&qg, &pgrd[t], sizeof qg);
+    copy(&qh, &pgho[t], sizeof qh);
     print_t = (signed char)t;
     print_pat = pat;
     last = sq_clock[t].last;
@@ -1941,7 +2240,18 @@ static int print_track(int t)
         int fire, n, vel, l = -1;
         unsigned w;
         step = (first + i) % len;
-        if (k->eng == E_GRD) {
+        if (k->eng == E_GHO) {
+            if (i == 0 && pending)
+                gho_start(&qh, gh);
+            else
+                gho_advance(&qh, gh);
+            fire = qh.fire;
+            n = base + gh->set[H_NOTE] - NOTE_MAX + qh.semi;
+            vel = qh.acc ? gh->set[H_AVL] : gh->set[H_VEL];
+            l = gho_len_of(gh, &qh);
+            if (l == 255)
+                l = -1;
+        } else if (k->eng == E_GRD) {
             if (i == 0 && pending)
                 grd_start(&qg, gr, &rnd);
             else
@@ -2005,7 +2315,7 @@ static int print_track(int t)
             trk[TR_VEL_OFF + step] = (uint8_t)vel;
             trk[TR_MICRO_OFF + step] = 0;           /* on the step, as it played */
             trk[TR_COND_OFF + step] = 0xff;         /* no condition: it plays every time */
-            if (k->eng == E_185 || k->eng == E_EUC || k->eng == E_TUR || k->eng == E_GRD)
+            if (k->eng == E_185 || k->eng == E_EUC || k->eng == E_TUR || k->eng == E_GRD || k->eng == E_GHO)
                 trk[TR_LEN_OFF + step] = (uint8_t)l;    /* -1 (255): the track's LEN */
         } else if ((w & W_TRIG) && word_syn(trk, w)) {
             w &= ~(unsigned)W_TRIG;         /* a rest: no note trig (lock trigs stay) */
@@ -2114,13 +2424,16 @@ static const char *const grd_what[GRD_PAGES] = { "Grids", "Setup" };
 enum { PGR_TUR, PGR_SETUP, TUR_PAGES };
 static const char *const tur_pages[TUR_PAGES] = { "TURING", "SETUP" };
 static const char *const tur_what[TUR_PAGES] = { "Turing", "Setup" };
+enum { PGH_GHO, PGH_SETUP, GHO_PAGES };
+static const char *const gho_pages[GHO_PAGES] = { "SHADE", "SETUP" };
+static const char *const gho_what[GHO_PAGES] = { "Shade", "Setup" };
 enum { PGA_ARP, ARP_PAGES };
 static const char *const arp_pages[ARP_PAGES] = { "ARP" };
 static const char *const arp_what[ARP_PAGES] = { "Arp" };
 
 unsigned char digiseq_open;                         /* the page is up */
 unsigned char digiseq_pg_snake, digiseq_pg_185;     /* the page shown, per type */
-unsigned char digiseq_pg_arp, digiseq_pg_euc, digiseq_pg_tur, digiseq_pg_grd;
+unsigned char digiseq_pg_arp, digiseq_pg_euc, digiseq_pg_tur, digiseq_pg_grd, digiseq_pg_gho;
 void *digiseq_brain;
 static unsigned char trig_held, trig_used, stock_held, stock_used;
 static unsigned char func_held, trk_held;
@@ -2137,20 +2450,20 @@ static int ui_track(void)
 static int eng_of(int t)
 {
     int e = digiseq_trk[t].eng;
-    return e == E_185 || e == E_ARP || e == E_EUC || e == E_TUR || e == E_GRD ? e : E_SNAKE;
+    return e == E_185 || e == E_ARP || e == E_EUC || e == E_TUR || e == E_GRD || e == E_GHO ? e : E_SNAKE;
 }
 
 static unsigned char *pg_of(int eng)
 {
     return eng == E_185 ? &digiseq_pg_185 : eng == E_ARP ? &digiseq_pg_arp :
            eng == E_EUC ? &digiseq_pg_euc : eng == E_TUR ? &digiseq_pg_tur :
-           eng == E_GRD ? &digiseq_pg_grd : &digiseq_pg_snake;
+           eng == E_GRD ? &digiseq_pg_grd : eng == E_GHO ? &digiseq_pg_gho : &digiseq_pg_snake;
 }
 
 static int pages_of(int eng)
 {
     return eng == E_185 ? PAGES_185 : eng == E_ARP ? ARP_PAGES : eng == E_EUC ? EUC_PAGES : eng == E_TUR ? TUR_PAGES :
-           eng == E_GRD ? GRD_PAGES : SNAKE_PAGES;
+           eng == E_GRD ? GRD_PAGES : eng == E_GHO ? GHO_PAGES : SNAKE_PAGES;
 }
 
 static int last_page(int eng)
@@ -2564,11 +2877,50 @@ static void grd_paste(struct grids *g, const struct grids *from, int pg)
     grd_check(g);
 }
 
+/* ---- SHADE's page edits ---- */
+static void gho_randomise(struct ghost *h, int pg)
+{
+    if (pg == PGH_GHO)                      /* a new line: new seeds, the knobs as they are */
+        gho_seed(h, xorshift(&ui_rand));
+    else
+        h->setup[W_STYLE] = (unsigned char)(xorshift(&ui_rand) % GSTYLES);
+}
+
+static void gho_clear(struct ghost *h, int pg)
+{
+    struct ghost d;
+    int c;
+    gho_defaults(&d, 0);
+    if (pg == PGH_GHO) {
+        for (c = 0; c < NHSETS; c++)        /* the knobs; the line (seeds) stays */
+            h->set[c] = d.set[c];
+    } else {
+        for (c = 1; c < NVSETS; c++)
+            h->setup[c] = d.setup[c];
+    }
+}
+
+static void gho_paste(struct ghost *h, const struct ghost *from, int pg)
+{
+    int c;
+    if (pg == PGH_GHO) {
+        for (c = 0; c < NHSETS; c++)
+            h->set[c] = from->set[c];
+        copy(h->seed, from->seed, sizeof h->seed);
+    } else {
+        for (c = 1; c < NVSETS; c++)
+            h->setup[c] = from->setup[c];
+    }
+    gho_check(h);
+}
+
 /* ---- shared page actions ---- */
 static void page_randomise(int t, int pg)
 {
     ui_rand ^= frames;
-    if (eng_of(t) == E_GRD)
+    if (eng_of(t) == E_GHO)
+        gho_randomise(&digiseq_gho[t], pg);
+    else if (eng_of(t) == E_GRD)
         grd_randomise(&digiseq_grd[t], pg);
     else if (eng_of(t) == E_TUR)
         tur_randomise(&digiseq_tur[t], pg);
@@ -2585,7 +2937,9 @@ static void page_randomise(int t, int pg)
 static void randomise_all(int t)
 {
     ui_rand ^= frames;
-    if (eng_of(t) == E_GRD) {
+    if (eng_of(t) == E_GHO) {
+        gho_randomise(&digiseq_gho[t], PGH_GHO);
+    } else if (eng_of(t) == E_GRD) {
         grd_randomise(&digiseq_grd[t], PGG_GRD);
     } else if (eng_of(t) == E_TUR) {
         tur_randomise(&digiseq_tur[t], PGR_TUR);
@@ -2609,7 +2963,8 @@ static const char *what_of(int eng, int pg)
 {
     return eng == E_185 ? what185[pg % PAGES_185] : eng == E_ARP ? arp_what[pg % ARP_PAGES]
          : eng == E_EUC ? euc_what[pg % EUC_PAGES] : eng == E_TUR ? tur_what[pg % TUR_PAGES]
-         : eng == E_GRD ? grd_what[pg % GRD_PAGES] : snake_what[pg % SNAKE_PAGES];
+         : eng == E_GRD ? grd_what[pg % GRD_PAGES] : eng == E_GHO ? gho_what[pg % GHO_PAGES]
+         : snake_what[pg % SNAKE_PAGES];
 }
 
 /* COPY / PASTE: one page, from any track to any other of the same type */
@@ -2710,7 +3065,8 @@ static int page_key(int t, unsigned long key, unsigned long flags)
                 ((eng == E_SNAKE && pg == PG_GATES) || (eng == E_185 && pg == PG8_MODE)))
             || (key >= KEY_STEP1 && key < KEY_STEP1 + 16 && !trk_held &&
                 ((eng == E_EUC && pg == PGU_EUC) ||
-                 (eng == E_TUR && pg == PGR_TUR) || (eng == E_GRD && pg == PGG_GRD && key < KEY_STEP1 + 3)));
+                 (eng == E_TUR && pg == PGR_TUR) || (eng == E_GRD && pg == PGG_GRD && key < KEY_STEP1 + 3) ||
+                 (eng == E_GHO && pg == PGH_GHO)));
 
     if (key == KEY_YES && func && digiseq_trk[t].on) {  /* randomise the note pages */
         trig_used = 1;
@@ -2720,7 +3076,7 @@ static int page_key(int t, unsigned long key, unsigned long flags)
             run_active[t] = 1;
         }
         randomise_all(t);
-        POPUP("%s randomised", eng == E_185 ? "Stages" : eng == E_ARP ? "Arp" : eng == E_EUC ? "Euclid" : eng == E_TUR ? "Register" : eng == E_GRD ? "Map place" : "Snake");
+        POPUP("%s randomised", eng == E_185 ? "Stages" : eng == E_ARP ? "Arp" : eng == E_EUC ? "Euclid" : eng == E_TUR ? "Register" : eng == E_GRD ? "Map place" : eng == E_GHO ? "Shade line" : "Snake");
         return 1;
     }
     if (key == KEY_NO && trig_held) {
@@ -2793,7 +3149,9 @@ static int page_key(int t, unsigned long key, unsigned long flags)
             return 1;
         }
         *pgp = (unsigned char)clip_pg;
-        if (eng == E_GRD)
+        if (eng == E_GHO)
+            gho_paste(&digiseq_gho[t], &clip.h, clip_pg);
+        else if (eng == E_GRD)
             grd_paste(&digiseq_grd[t], &clip.g, clip_pg);
         else if (eng == E_TUR)
             tur_paste(&digiseq_tur[t], &clip.r, clip_pg);
@@ -2812,7 +3170,9 @@ static int page_key(int t, unsigned long key, unsigned long flags)
     }
     if (key == KEY_PLAY && trig_held) {                                      /* CLEAR */
         trig_used = 1;
-        if (eng == E_GRD)
+        if (eng == E_GHO)
+            gho_clear(&digiseq_gho[t], pg);
+        else if (eng == E_GRD)
             grd_clear(&digiseq_grd[t], pg);
         else if (eng == E_TUR)
             tur_clear(&digiseq_tur[t], pg);
@@ -2838,7 +3198,12 @@ static int page_key(int t, unsigned long key, unsigned long flags)
         return 1;
     }
     if (key == KEY_UP || key == KEY_DOWN) {
-        if (eng == E_GRD) {                 /* UP / DOWN: FILL */
+        if (eng == E_GHO) {                 /* UP / DOWN: NOTE, a semitone (FUNC: an octave) */
+            struct ghost *h = &digiseq_gho[t];
+            int v = clampi(h->set[H_NOTE] + (key == KEY_UP ? 1 : -1) * (func ? 12 : 1), 0, 2 * NOTE_MAX);
+            h->set[H_NOTE] = (unsigned char)v;
+            POPUP("Note=%c%d", v < NOTE_MAX ? '-' : '+', v < NOTE_MAX ? NOTE_MAX - v : v - NOTE_MAX);
+        } else if (eng == E_GRD) {          /* UP / DOWN: FILL */
             struct grids *g = &digiseq_grd[t];
             g->set[G_FILL] = (unsigned char)clampi(g->set[G_FILL] + (key == KEY_UP ? 4 : -4), 0, 127);
             POPUP("Fill=%d", g->set[G_FILL]);
@@ -2855,6 +3220,16 @@ static int page_key(int t, unsigned long key, unsigned long flags)
             st_nudge(&digiseq_trk[t].st, pg, key == KEY_UP ? 1 : -1, func);
         else
             snake_nudge(&digiseq_snake[t], pg, key == KEY_UP ? 1 : -1, func);
+        edited(t);
+        return 1;
+    }
+    if (!trk_held && eng == E_GHO && pg == PGH_GHO && key >= KEY_STEP1 && key < KEY_STEP1 + 16) {
+        int c = (int)(key - KEY_STEP1);     /* trig key: STEPS 1-16 (FUNC: 17-32) */
+        struct ghost *h = &digiseq_gho[t];
+        h->set[H_STEPS] = (unsigned char)(c + 1 + (func ? 16 : 0));
+        if (h->setup[W_SHIFT] >= h->set[H_STEPS])
+            h->setup[W_SHIFT] = 0;
+        POPUP("Steps=%d", h->set[H_STEPS]);
         edited(t);
         return 1;
     }
@@ -3260,6 +3635,72 @@ static void grd_enc(int t, struct grids *g, int pg, int c, long d)
     }
 }
 
+static void gho_enc(int t, struct ghost *h, int pg, int c, long d)
+{
+    if (pg == PGH_GHO) {
+        int v;
+        if (func_held && (c == H_VEL || c == H_AVL))
+            v = next_stop(h->set[c], d, vel_stops, 5);
+        else if (func_held && c == H_NOTE)
+            v = NOTE_MAX + next_stop(h->set[c] - NOTE_MAX, d, note_stops, 5);
+        else if (func_held && c >= H_FILL && c <= H_OCT)
+            v = clampi(h->set[c] + 10 * d, hset_min[c], hset_max[c]);
+        else
+            v = clampi(h->set[c] + d, hset_min[c], hset_max[c]);
+        h->set[c] = (unsigned char)v;
+        if (c == H_STEPS && h->setup[W_SHIFT] >= v)
+            h->setup[W_SHIFT] = 0;
+        if (c == H_NOTE)
+            POPUP("Note=%c%d", v < NOTE_MAX ? '-' : '+', v < NOTE_MAX ? NOTE_MAX - v : v - NOTE_MAX);
+        else if (c >= H_FILL && c <= H_OCT)
+            POPUP("%s=%d%%", hset_long[c], v);
+        else
+            POPUP("%s=%d", hset_long[c], v);
+        return;
+    }
+    switch (c) {
+    case V_TYPE: {
+        int ty = clampi(type_of(t) + d, 0, NTYPES - 1);
+        set_type(t, ty);
+        POPUP("Type=%s", type_names[ty]);
+        break;
+    }
+    case V_CLOCK:
+        h->setup[c] = (unsigned char)div_turn(h->setup[c], d);
+        if (h->setup[c] == 0 && !per_track_mode())
+            POPUP("2X needs SCALE per track");
+        else
+            POPUP("Clock=%s", div_name(h->setup[c]));
+        break;
+    case V_LEN:
+        h->setup[c] = (unsigned char)clampi(h->setup[c] + d, 0, NLENS - 1);
+        POPUP("Note Length=%s", nlen_names[h->setup[c]]);
+        break;
+    case W_STYLE:
+        h->setup[c] = (unsigned char)clampi(h->setup[c] + d, 0, GSTYLES - 1);
+        POPUP("Style=%s", gstyle_long[h->setup[c]]);
+        break;
+    case W_VARY:
+        h->setup[c] = (unsigned char)clampi(h->setup[c] + (func_held ? 10 : 1) * d, 0, 100);
+        POPUP("Vary=%d%%", h->setup[c]);
+        break;
+    case W_SCALE:
+        h->setup[c] = (unsigned char)clampi(h->setup[c] + d, 0, SCALES - 1);
+        POPUP("Scale=%s", scale_names[h->setup[c]]);
+        break;
+    case W_RANGE:
+        h->setup[c] = (unsigned char)clampi(h->setup[c] + d, wset_min[c], wset_max[c]);
+        POPUP("Range=%d scale steps", h->setup[c]);
+        break;
+    case W_SHIFT:
+        h->setup[c] = (unsigned char)clampi(h->setup[c] + d, 0, gho_steps(h) - 1);
+        POPUP("Shift=%d", h->setup[c]);
+        break;
+    default:
+        break;
+    }
+}
+
 int digiseq_enc(void *brain, void *ev)
 {
     unsigned long e = EV_ENC(ev);
@@ -3291,7 +3732,9 @@ int digiseq_enc(void *brain, void *ev)
         return 1;
     }
     edited(t);
-    if (eng == E_GRD)
+    if (eng == E_GHO)
+        gho_enc(t, &digiseq_gho[t], pg, (int)e - 1, d);
+    else if (eng == E_GRD)
         grd_enc(t, &digiseq_grd[t], pg, (int)e - 1, d);
     else if (eng == E_TUR)
         tur_enc(t, &digiseq_tur[t], pg, (int)e - 1, d);
@@ -3366,7 +3809,8 @@ void digiseq_tick(void *ctrl)
             static int last_pos = -1, last_play = -1, last_t = -1;
             int ut = ui_track(), playing = (int)TRANSPORT;
             int e = eng_of(ut);
-            int pos = e == E_GRD ? digiseq_gpos[ut] + 64 * digiseq_gpert[ut]
+            int pos = e == E_GHO ? digiseq_hpos[ut]
+                    : e == E_GRD ? digiseq_gpos[ut] + 64 * digiseq_gpert[ut]
                     : e == E_TUR ? ptur[ut].reg
                     : e == E_EUC ? digiseq_epos[ut] + 32 * digiseq_espin[ut]
                     : e == E_185 ? digiseq_stage[ut] * 8 + digiseq_pulse[ut]
@@ -3736,6 +4180,61 @@ static void draw_grd(void *bmp, int t)
     TEXTF(bmp, FONT5, 72, 57, -1, "%s %d/%d", grd_pages[pg], pg + 1, GRD_PAGES);
 }
 
+/* SHADE. SHADE: the line, 16 steps over the trig keys (with STEPS over 16, the half playing): a note a
+ * bar at its pitch (higher up the screen as it goes up), an accent a thicker bar, a slide reaching on into
+ * the next step, a rest a dot; the step playing underlined; under it the knobs' boxes. SETUP: as SNAKE's. */
+static void draw_gho(void *bmp, int t)
+{
+    const struct ghost *h = &digiseq_gho[t];
+    int pg = digiseq_pg_gho % GHO_PAGES, c, x, y, n = gho_steps(h);
+    if (pg == PGH_GHO) {
+        struct gline L;
+        int playing = digiseq_trk[t].on && TRANSPORT == 1;
+        int cur = playing ? digiseq_hpos[t] : -1, half = cur >= 16 ? 16 : 0, lo = 99, hi = -99;
+        gho_line(h, &L);
+        for (c = 0; c < n; c++)
+            if (L.flag[c] & 1) {
+                if (L.semi[c] < lo) lo = L.semi[c];
+                if (L.semi[c] > hi) hi = L.semi[c];
+            }
+        for (c = 0; c < 16 && half + c < n; c++) {
+            int i = (half + c + h->setup[W_SHIFT]) % n, x0 = 8 * c, f = L.flag[i];
+            if (f & 1) {
+                int yy = 41 + (hi > lo ? (L.semi[i] - lo) * 9 / (hi - lo) : 4);
+                FILLRECT(bmp, x0 + 1, yy, (f & 2) && c < 15 ? x0 + 8 : x0 + 6, yy + ((f & 4) ? 2 : 1), 1);
+            } else {
+                FILLRECT(bmp, x0 + 3, 41, x0 + 4, 41, 1);
+            }
+            if (half + c == cur)
+                FILLRECT(bmp, x0 + 1, 39, x0 + 6, 39, 1);
+        }
+        for (c = 0; c < NHSETS; c++) {
+            knob_box(bmp, c, 1, hset_labels[c], &x, &y);
+            if (c == H_NOTE)
+                draw_offset(bmp, x, y, h->set[c]);
+            else if (c >= H_FILL && c <= H_OCT)
+                TEXTF(bmp, FONT5, x, y, -1, "%d%%", h->set[c]);
+            else
+                TEXTF(bmp, FONT5, x, y, -1, "%d", h->set[c]);
+        }
+    } else {
+        for (c = 0; c < NVSETS; c++) {
+            int v = h->setup[c];
+            knob_box(bmp, c, 0, wset_labels[c], &x, &y);
+            switch (c) {
+            case V_TYPE:  TEXTF(bmp, FONT5, x, y, -1, "%s", type_names[type_of(t)]); break;
+            case V_CLOCK: TEXTF(bmp, FONT5, x, y, -1, "%s", div_name(v)); break;
+            case V_LEN:   TEXTF(bmp, FONT5, x, y, -1, "%s", nlen_names[v % NLENS]); break;
+            case W_STYLE: TEXTF(bmp, FONT5, x, y, -1, "%s", gstyle_names[v % GSTYLES]); break;
+            case W_VARY:  TEXTF(bmp, FONT5, x, y, -1, "%d%%", v); break;
+            case W_SCALE: TEXTF(bmp, FONT5, x, y, -1, "%s", scale_names[v % SCALES]); break;
+            default:      TEXTF(bmp, FONT5, x, y, -1, "%d", v); break;
+            }
+        }
+    }
+    TEXTF(bmp, FONT5, 72, 57, -1, "%s %d/%d", gho_pages[pg], pg + 1, GHO_PAGES);
+}
+
 /* TYPE OFF (0.12): TYPE alone, on A */
 static void draw_off(void *bmp, int t)
 {
@@ -3788,6 +4287,10 @@ void digiseq_draw(void *bmp, void *ctrl)
     if (!digiseq_trk[t].on) {
         draw_off(bmp, t);
         TEXTF(bmp, FONT5, 1, 57, -1, "%s%d OFF", t < SQ_AUDIO ? "T" : "MIDI ", (t & 7) + 1);
+    } else if (eng_of(t) == E_GHO) {
+        draw_gho(bmp, t);
+        TEXTF(bmp, FONT5, 1, 57, -1, "%s%d SHADE %s", t < SQ_AUDIO ? "T" : "M", (t & 7) + 1,
+              gstyle_names[digiseq_gho[t].setup[W_STYLE] % GSTYLES]);
     } else if (eng_of(t) == E_GRD) {
         draw_grd(bmp, t);
         TEXTF(bmp, FONT5, 1, 57, -1, "%s%d GRIDS %s", t < SQ_AUDIO ? "T" : "M", (t & 7) + 1,

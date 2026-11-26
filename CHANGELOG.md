@@ -6,6 +6,13 @@
 Each version's files are in `elemods/` (`digiseq-dt-<version>-os1.54.elemod` and `-os1.53`); the newest is there,
 older ones are in the history of this repo.
 
+## 0.13
+
+- **SHADE**: a new type, an acid line generator inspired by Spektro Audio's ACDGEN (DIGISEQ's own generator, no
+  code from ACDGEN). A motif in STYLE's shape (FLOOR, FIFTH, UP, DOWN, ARP, LEAD), repeated to STEPS (1–32) with
+  VARY's changes, in SCALE over RANGE. FILL, SLIDE, ACCENT and OCTAVE add or take away notes, slides, accents and
+  octave jumps one by one. Slides hold into the next note: with GLIDE's LEG on, they glide like a 303's.
+
 ## 0.12
 
 - **TYPE OFF** shows TYPE alone, on knob A: no SNAKE pages or controls while a track is off.
